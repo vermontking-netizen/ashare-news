@@ -123,7 +123,7 @@ def main() -> int:
         if fetch.returncode != 0:
             log(f"[ERR] 拉取远程失败: {fetch.stderr.strip()[-400:]}")
             return 1
-        rebase = git("rebase", "origin/main", check=False)
+        rebase = git("rebase", "-X", "ours", "origin/main", check=False)
         if rebase.returncode != 0:
             git("rebase", "--abort", check=False)
             log(f"[ERR] rebase 冲突，已回滚: {rebase.stderr.strip()[-500:]}")
