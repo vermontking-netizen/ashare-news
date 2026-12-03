@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,15 +28,89 @@ NEWS_JSON = DATA_DIR / "news.json"
 NEWS_JS = DATA_DIR / "news.js"
 BJ = timezone(timedelta(hours=8))
 
-LLM_URL = "http://127.0.0.1:8686/v1/chat/completions"
+LLM_HOST = "127.0.0.1"
+LLM_PORT = 8686
+LLM_URL = f"http://{LLM_HOST}:{LLM_PORT}/v1/chat/completions"
+LLM_HEALTH = f"http://{LLM_HOST}:{LLM_PORT}/health"
 LLM_MODEL = r"D:\AI-Models\LLM\Qwen3.5-4B-Q4_K_M.gguf"
+ENGINE_ROOT = Path(r"C:\Users\jxd_s\AppData\Local\LocModelData\engines")
+ENGINE_LOG = ROOT / "llama-autostart.log"
 MAX_TOKENS = 2200
+START_TIMEOUT = 180
+
+MODEL_ARGS = [
+    "-m", LLM_MODEL,
+    "-np", "1", "-fa", "off", "--jinja",
+    "--load-mode", "none",
+    "--fit", "on", "--fit-target", "1024", "--fit-ctx", "16384",
+    "--cache-reuse", "256",
+    "--host", LLM_HOST, "--port", str(LLM_PORT),
+]
 
 CAT_NAMES = {"flash": "快讯", "market": "市场", "stock": "个股", "ann": "公告", "report": "研报"}
 
 
 def log(msg: str) -> None:
     print(f"{datetime.now(BJ).strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+def health_ok() -> bool:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(LLM_HEALTH, timeout=3) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def find_engine() -> Path:
+    """定位 llama-server.exe：优先用当前引擎目录，否则取最新的。"""
+    preferred = ENGINE_ROOT / "b12914-vulkan" / "llama-server.exe"
+    if preferred.exists():
+        return preferred
+    candidates = sorted(ENGINE_ROOT.glob("*/llama-server.exe"),
+                        key=lambda p: p.stat().st_mtime, reverse=True)
+    if not candidates:
+        raise FileNotFoundError(f"未找到推理引擎: {ENGINE_ROOT}/*/llama-server.exe")
+    return candidates[0]
+
+
+def ensure_model():
+    """确保模型服务可用。返回非 None 表示由本脚本拉起、用完需关闭的进程。"""
+    if health_ok():
+        log("模型服务已在运行，直接复用")
+        return None
+
+    exe = find_engine()
+    log(f"检测到模型未运行，正在自动拉起: {exe}")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    logf = ENGINE_LOG.open("a", encoding="utf-8", errors="replace")
+    proc = subprocess.Popen([str(exe), *MODEL_ARGS], cwd=str(exe.parent),
+                            stdout=logf, stderr=subprocess.STDOUT,
+                            creationflags=flags, close_fds=True)
+
+    deadline = time.time() + START_TIMEOUT
+    while time.time() < deadline:
+        if health_ok():
+            log(f"模型加载完成，服务就绪（PID {proc.pid}）")
+            return proc
+        if proc.poll() is not None:
+            raise RuntimeError(f"模型进程提前退出，退出码 {proc.returncode}，详见 {ENGINE_LOG}")
+        time.sleep(2)
+    proc.terminate()
+    raise TimeoutError(f"模型启动超时（{START_TIMEOUT}s），详见 {ENGINE_LOG}")
+
+
+def stop_model(proc) -> None:
+    try:
+        proc.terminate()
+        proc.wait(timeout=10)
+        log(f"已关闭自动拉起的模型服务（PID {proc.pid}）")
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
 
 
 def load_payload() -> dict:
@@ -132,11 +209,20 @@ def main() -> int:
         print(prompt)
         return 0
 
+    spawned = None
+    try:
+        spawned = ensure_model()
+    except Exception as exc:
+        log(f"[ERR] 模型服务启动失败: {exc}")
+        return 1
+
     log(f"调用 LocModel 生成 {date} 报告，输入 {len(items)} 条资讯……")
     try:
         content = call_llm(prompt)
     except Exception as exc:
         log(f"[ERR] 模型调用失败: {exc}")
+        if spawned is not None:
+            stop_model(spawned)
         return 1
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -155,6 +241,8 @@ def main() -> int:
               f"> 生成模型：LocModel / Qwen3.5-4B（本机）\n\n---\n\n")
     out.write_text(header + content.strip() + "\n", encoding="utf-8")
     log(f"报告已生成: {out} ({len(content)} 字)")
+    if spawned is not None:
+        stop_model(spawned)
     return 0
 
 
