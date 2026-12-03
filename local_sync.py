@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""本机定时抓取 + 推送到 GitHub（替代不稳定的 GitHub Actions 定时任务）。
+
+前置条件：
+  1. 在 .secrets/github_token 中存放 Personal Access Token（仅 repo 权限）
+  2. git remote origin 指向 https://github.com/<user>/<repo>.git
+
+用法：
+  python local_sync.py          # 抓取 + 提交 + 推送
+  python local_sync.py --fetch-only   # 只抓取，不推送（测试用）
+  python local_sync.py --report       # 抓取后额外用 LocModel 生成当日报告
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+TOKEN_FILE = ROOT / ".secrets" / "github_token"
+LOG_FILE = ROOT / "local_sync.log"
+BJ = timezone(timedelta(hours=8))
+
+
+def log(msg: str) -> None:
+    line = f"{datetime.now(BJ).strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    print(line, flush=True)
+    try:
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def run(cmd: list[str], *, cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=check,
+                          encoding="utf-8", errors="replace")
+
+
+def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return run(["git", *args], cwd=ROOT, check=check)
+
+
+def read_token() -> str:
+    if not TOKEN_FILE.exists():
+        raise FileNotFoundError(f"未找到令牌文件: {TOKEN_FILE}")
+    token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    if not token.startswith("ghp_") and not token.startswith("github_pat_"):
+        raise ValueError("令牌格式不正确（应以 ghp_ 或 github_pat_ 开头）")
+    return token
+
+
+def setup_remote(token: str) -> None:
+    url = git("remote", "get-url", "origin", check=False).stdout.strip()
+    if "github.com/" not in url:
+        raise ValueError(f"origin 不是 GitHub 地址: {url}")
+    host_and_path = url.split("github.com/", 1)[1].removesuffix(".git")
+    if "@" in host_and_path:
+        raise ValueError("origin 含用户名，可能已内嵌凭证")
+    authed = f"https://x-access-token:{token}@github.com/{host_and_path}.git"
+    git("remote", "set-url", "origin", authed)
+    log("已配置带令牌的 remote")
+
+
+def restore_remote() -> None:
+    url = git("remote", "get-url", "origin", check=False).stdout.strip()
+    if "x-access-token" in url:
+        host_and_path = url.split("github.com/", 1)[1].removesuffix(".git")
+        git("remote", "set-url", "origin", f"https://github.com/{host_and_path}.git")
+        log("已还原 remote 为公开地址")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fetch-only", action="store_true", help="只抓取，不推送")
+    parser.add_argument("--report", action="store_true", help="抓取后生成报告（较慢）")
+    args = parser.parse_args()
+
+    log("=== 本机同步开始 ===")
+
+    # 1. 抓取
+    res = run([sys.executable, "fetch_news.py"], cwd=ROOT, check=False)
+    log(res.stdout.strip()[-500:] or "(无输出)")
+    if res.returncode != 0:
+        log(f"[ERR] 抓取失败，退出码 {res.returncode}")
+        return 1
+
+    # 2. 可选：生成报告
+    if args.report:
+        rep = run([sys.executable, "generate_report.py"], cwd=ROOT, check=False)
+        log(rep.stdout.strip()[-500:] or "(无输出)")
+        if rep.returncode != 0:
+            log("[WARN] 报告生成失败，不影响数据推送")
+
+    if args.fetch_only:
+        log("仅抓取模式，跳过推送")
+        return 0
+
+    # 3. 令牌与 remote
+    token = read_token()
+    setup_remote(token)
+    try:
+        git("add", "-A", check=False)
+
+        status = git("status", "--porcelain")
+        if not status.stdout.strip():
+            log("没有新内容，跳过提交")
+            return 0
+
+        msg = f"chore: 本机更新资讯快照 {datetime.now(BJ).strftime('%Y-%m-%dT%H:%M:%S+08:00')}"
+        commit = git("commit", "-m", msg, check=False)
+        if commit.returncode != 0:
+            log(f"[ERR] 提交失败: {commit.stderr.strip()[-600:]}")
+            return 1
+        log("已提交本地变更")
+
+        push = git("push", "origin", "HEAD:main", check=False)
+        if push.returncode != 0:
+            log(f"[ERR] 推送失败: {push.stderr.strip()[-600:]}")
+            return 1
+        log("推送成功，GitHub Pages 将自动重建")
+    finally:
+        restore_remote()
+
+    log("=== 同步完成 ===")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
