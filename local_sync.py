@@ -118,6 +118,18 @@ def main() -> int:
             return 1
         log("已提交本地变更")
 
+        # 推送前同步远程（GitHub Actions 可能也在推），rebase 避免 non-fast-forward
+        fetch = git("fetch", "origin", "main", check=False)
+        if fetch.returncode != 0:
+            log(f"[ERR] 拉取远程失败: {fetch.stderr.strip()[-400:]}")
+            return 1
+        rebase = git("rebase", "origin/main", check=False)
+        if rebase.returncode != 0:
+            git("rebase", "--abort", check=False)
+            log(f"[ERR] rebase 冲突，已回滚: {rebase.stderr.strip()[-500:]}")
+            return 1
+        log("已同步远程变更")
+
         push = git("push", "origin", "HEAD:main", check=False)
         if push.returncode != 0:
             log(f"[ERR] 推送失败: {push.stderr.strip()[-600:]}")

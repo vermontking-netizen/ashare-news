@@ -9,3 +9,4 @@ preview*.png
 reports/
 local_sync.log
 report_gen.log
+llama-autostart.log
