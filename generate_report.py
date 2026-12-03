@@ -6,7 +6,7 @@
     python generate_report.py            # 生成当天报告
     python generate_report.py --dry-run  # 只打印提示词，不调用模型
 
-产物：D:\Obsidian\Trae工作\A股资讯简要\YYYY-MM-DD.md
+产物：D:/Obsidian/Trae工作/A股资讯简要/YYYY-MM-DD.md
 """
 
 from __future__ import annotations
