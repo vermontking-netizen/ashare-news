@@ -25,10 +25,22 @@ TOKEN_FILE = ROOT / ".secrets" / "github_token"
 LOG_FILE = ROOT / "local_sync.log"
 BJ = timezone(timedelta(hours=8))
 
+# Windows 定时任务把 stdout 重定向到文件时默认用 GBK 编码。
+# 抓取源偶发非 UTF-8 字符，经 errors="replace" 变成 U+FFFD，
+# 打印到 GBK 控制台会抛 UnicodeEncodeError 并中断整个流程。
+# 强制 stdout/stderr 用 UTF-8 + backslashreplace，保证日志永不因编码崩溃。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
 
 def log(msg: str) -> None:
     line = f"{datetime.now(BJ).strftime('%Y-%m-%d %H:%M:%S')} {msg}"
-    print(line, flush=True)
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:
+        print(line.encode("ascii", "backslashreplace").decode("ascii"), flush=True)
     try:
         with LOG_FILE.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
