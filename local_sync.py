@@ -49,8 +49,12 @@ def log(msg: str) -> None:
 
 
 def run(cmd: list[str], *, cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
+    # 强制子进程用 UTF-8 输出（pythonw 下环境可能带 GBK 代码页），避免日志乱码
+    import os
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=check,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env=env)
 
 
 def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
