@@ -8,6 +8,9 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Sync = Join-Path $Root 'run_sync.bat'
 $Report = Join-Path $Root 'run_report.bat'
+# Use pythonw.exe (no console window) directly so scheduled runs stay silent.
+$PythonW = 'C:\Users\jxd_s\.workbuddy\binaries\python\versions\3.13.12\pythonw.exe'
+$SyncScript = Join-Path $Root 'local_sync.py'
 $TaskSync = 'AshareNews-Sync'
 $TaskReport = 'AshareNews-Report'
 
@@ -31,16 +34,16 @@ foreach ($hour in @(9, 13)) {
     }
 }
 
-$action = New-ScheduledTaskAction -Execute $Sync
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -StartWhenAvailable -MultipleInstances IgnoreNew
+$action = New-ScheduledTaskAction -Execute $PythonW -Argument "`"$SyncScript`"" -WorkingDirectory $Root
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -StartWhenAvailable -MultipleInstances IgnoreNew -Hidden
 
 Register-ScheduledTask -TaskName $TaskSync -Action $action -Trigger $triggers -Settings $settings -Force | Out-Null
 Write-Host "Registered: $TaskSync (every 10 min in trading hours)"
 
 # Task 2: daily report at 16:00
 $reportTrigger = New-ScheduledTaskTrigger -Daily -At '16:00'
-$reportAction = New-ScheduledTaskAction -Execute $Report
-$reportSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew
+$reportAction = New-ScheduledTaskAction -Execute $PythonW -Argument "`"$SyncScript`" --report" -WorkingDirectory $Root
+$reportSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable -MultipleInstances IgnoreNew -Hidden
 
 Register-ScheduledTask -TaskName $TaskReport -Action $reportAction -Trigger $reportTrigger -Settings $reportSettings -Force | Out-Null
 Write-Host "Registered: $TaskReport (daily 16:00)"

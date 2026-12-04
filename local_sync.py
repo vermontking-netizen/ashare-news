@@ -155,4 +155,17 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # pythonw 无窗口运行时 stderr 无人接，顶层异常写进日志文件便于排查
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+        try:
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(f"{datetime.now(BJ).strftime('%Y-%m-%d %H:%M:%S')} [FATAL] 未捕获异常:\n")
+                f.write(traceback.format_exc() + "\n")
+        except Exception:
+            pass
+        sys.exit(1)
