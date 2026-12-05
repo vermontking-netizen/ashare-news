@@ -6,7 +6,7 @@
     python generate_report.py            # 生成当天报告
     python generate_report.py --dry-run  # 只打印提示词，不调用模型
 
-产物：D:/Obsidian/Trae工作/A股资讯简要/YYYY-MM-DD.md
+产物：D:/Obsidian/5W1H/A股资讯简要/YYYY-MM-DD.md
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
-REPORT_DIR = Path(r"D:\Obsidian\Trae工作\A股资讯简要")
+REPORT_DIR = Path(r"D:\Obsidian\5W1H\A股资讯简要")
 NEWS_JSON = DATA_DIR / "news.json"
 NEWS_JS = DATA_DIR / "news.js"
 BJ = timezone(timedelta(hours=8))
